@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Meal Manager</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f5;color:#17211d;font-family:system-ui,"Noto Sans Bengali",sans-serif}
+header{background:#145c46;color:white;padding:20px 16px 24px;border-radius:0 0 22px 22px}
+h1{margin:0;font-size:24px}header p{margin:6px 0 0;opacity:.85;font-size:14px}
+main{max-width:760px;margin:auto;padding:14px}
+.cards{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:0 0 14px}
+.card,.panel{background:white;border-radius:15px;padding:14px;box-shadow:0 2px 9px #102c1b0b}
+.card small{color:#68756f}.card strong{display:block;font-size:22px;margin-top:5px}
+.panel{margin-bottom:12px}h2{font-size:18px;margin:0 0 12px}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1;min-width:100px}
+input,select,button{font:inherit;border-radius:10px;padding:11px;border:1px solid #d7e0db;background:white;width:100%;margin:4px 0}
+button{background:#145c46;color:white;border:0;font-weight:600;cursor:pointer}
+button.secondary{background:#e7f1ec;color:#145c46}button.danger{background:#fff0ed;color:#a53624}
+ul{list-style:none;padding:0;margin:0}li{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:9px 0;border-bottom:1px solid #edf1ee;font-size:14px}
+li:last-child{border:0}.muted{color:#75817b;font-size:13px}.mini{width:auto;padding:6px 9px;margin:0;font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;padding:9px 5px;border-bottom:1px solid #edf1ee}th{color:#68756f}
+footer{text-align:center;color:#7b8781;font-size:12px;padding:12px}
+#syncStatus{font-size:13px;padding:8px 12px;background:#e7f1ec;color:#145c46;border-radius:10px;margin-bottom:12px}
+</style>
+</head>
+<body>
+<header><h1>🍚 Meal Manager</h1><p>মেসের দৈনিক খাবার ও মাসিক হিসাব</p></header>
+<main>
+<div id="syncStatus">Firebase-এ সংযোগ হচ্ছে…</div>
+<section class="panel" id="authPanel">
+  <h2>🔐 Login </h2>
+  <input id="authEmail" type="email" autocomplete="email" placeholder="Email address">
+  <input id="authPassword" type="password" autocomplete="current-password" placeholder="Password (কমপক্ষে ৬ অক্ষর)">
+  <div class="row"><button onclick="loginAccount()">Login</button></div>
+  <p id="authMessage" class="muted"></p>
+</section>
+<div id="appContent" hidden>
+<button class="secondary" onclick="logoutAccount()">Logout</button>
+<div class="cards">
+<div class="card"><small>মোট Meal</small><strong id="totalMeal">0</strong></div>
+<div class="card"><small>Meal Rate</small><strong id="rate">৳0.00</strong></div>
+<div class="card"><small>মোট বাজার খরচ</small><strong id="totalCost">৳0</strong></div>
+<div class="card"><small>মোট জমা</small><strong id="totalPaid">৳0</strong></div>
+</div>
+<section class="panel"><h2>👥 সদস্য যোগ করুন</h2><div class="row"><input id="memberName" placeholder="সদস্যের নাম"><button onclick="addMember()">সদস্য যোগ</button></div><ul id="members"></ul></section>
+<section class="panel"><h2>🍽️ দৈনিক Meal এন্ট্রি</h2><button onclick="openMealPage()">মিল এন্ট্রি / এডিট পেজে যান →</button></section>
+<section class="panel"><h2>🛒 বাজার খরচ</h2><div class="row"><input id="expenseTitle" placeholder="বাজারের বিবরণ"><input id="expenseAmount" type="number" min="0" placeholder="টাকা"></div><div class="row"><input id="expenseDate" type="date"><button onclick="addExpense()">খরচ যোগ</button></div><ul id="expenseList"></ul></section>
+<section class="panel"><h2>💰 টাকা জমা</h2><div class="row"><select id="paidMember"></select><input id="paidAmount" type="number" min="0" placeholder="টাকা"></div><div class="row"><input id="paidDate" type="date"><button onclick="addPayment()">জমা যোগ</button></div><ul id="paymentList"></ul></section>
+<section class="panel"><h2>📊 সদস্যভিত্তিক হিসাব</h2><div id="summary" class="muted">সদস্য যোগ করলে হিসাব এখানে দেখা যাবে।</div></section>
+<section class="panel"><button class="secondary" onclick="exportData()">হিসাব JSON ব্যাকআপ</button><button class="danger" onclick="clearData()">সব হিসাব মুছুন</button><p class="muted">ডেটা Firebase-এ সিঙ্ক হয়। নিয়মিত JSON ব্যাকআপ রাখুন।</p></section>
+<div id="mealEntryPage" class="panel" hidden>
+  <button class="secondary" onclick="closeMealPage()">← ফিরে যান</button>
+  <h2 style="margin-top:12px">📅 তারিখ সিলেক্ট করুন</h2>
+  <input id="mealPageDate" type="date" onchange="loadDateMeals()">
+  <div id="dateMealList" style="margin:12px 0"></div>
+  <button onclick="saveDateMeals()">আপডেট করুন ✓</button>
+</div>
+<footer>Meal Manager • Firebase Sync</footer>
+</div>
+</main>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+import { getDatabase, ref, onValue, set } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js";
+import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
+
+const firebaseConfig = {
+ apiKey:"AIzaSyAzFnxXuHaKtdKGuuh41PGhSMhKKE0-8JU",
+ authDomain:"meal-manager-8dd0c.firebaseapp.com",
+ databaseURL:"https://meal-manager-8dd0c-default-rtdb.asia-southeast1.firebasedatabase.app",
+ projectId:"meal-manager-8dd0c",
+ storageBucket:"meal-manager-8dd0c.firebasestorage.app",
+ messagingSenderId:"66949096355",
+ appId:"1:66949096355:web:69a2fee442b603f2587016",
+ measurementId:"G-LZLMCZGDBR"
+};
+const app=initializeApp(firebaseConfig), db=getDatabase(app), auth=getAuth(app);
+const dataRef=ref(db,"mealManagerData");
+const ADMIN_EMAIL="nowshadkhan700707@gmail.com";
+let currentUser=null;
+const $=id=>document.getElementById(id);
+const today=new Date().toISOString().slice(0,10);
+["expenseDate","paidDate"].forEach(id=>$(id).value=today);
+let data={members:[],meals:[],expenses:[],payments:[]},ready=false,writing=false;
+const money=n=>"৳"+Number(n||0).toLocaleString("en-BD",{maximumFractionDigits:2});
+function normalize(v){return {members:Array.isArray(v?.members)?v.members:[],meals:Array.isArray(v?.meals)?v.meals:[],expenses:Array.isArray(v?.expenses)?v.expenses:[],payments:Array.isArray(v?.payments)?v.payments:[]};}
+function save(){
+ render();
+ if(!ready || !currentUser)return;
+ if(currentUser.email!==ADMIN_EMAIL){alert("শুধু Admin তথ্য পরিবর্তন করতে পারবেন।");return;}
+ writing=true;
+ set(dataRef,data).then(()=>{$("syncStatus").textContent="সিঙ্ক হয়েছে ✓";writing=false;}).catch(e=>{$("syncStatus").textContent="Sync error: "+e.message;writing=false;});
+}
+function addMember(){let n=$("memberName").value.trim();if(!n)return alert("সদস্যের নাম লিখুন");data.members.push({id:Date.now()+Math.random(),name:n});$("memberName").value="";save();}
+function addMeal(){let id=$("mealMember").value,count=Number($("mealCount").value);if(!id||count<=0)return alert("সদস্য ও Meal সংখ্যা দিন");data.meals.push({id,date:$("mealDate").value||today,count});save();}
+function addExpense(){let title=$("expenseTitle").value.trim()||"বাজার",amount=Number($("expenseAmount").value);if(amount<=0)return alert("খরচের টাকা দিন");data.expenses.push({title,amount,date:$("expenseDate").value||today});$("expenseTitle").value="";$("expenseAmount").value="";save();}
+function addPayment(){let id=$("paidMember").value,amount=Number($("paidAmount").value);if(!id||amount<=0)return alert("সদস্য ও জমার টাকা দিন");data.payments.push({id,amount,date:$("paidDate").value||today});$("paidAmount").value="";save();}
+function del(arr,i){if(confirm("এই এন্ট্রি মুছবেন?")){data[arr].splice(i,1);save();}}
+function render(){
+ const totalMeal=data.meals.reduce((s,x)=>s+Number(x.count||0),0),cost=data.expenses.reduce((s,x)=>s+Number(x.amount||0),0),paid=data.payments.reduce((s,x)=>s+Number(x.amount||0),0),rate=totalMeal?cost/totalMeal:0;
+ $("totalMeal").textContent=totalMeal.toLocaleString("en-BD");$("rate").textContent=money(rate);$("totalCost").textContent=money(cost);$("totalPaid").textContent=money(paid);
+ const opts=data.members.map(m=>`<option value="${esc(m.id)}">${esc(m.name)}</option>`).join("");
+ $("paidMember").innerHTML=opts;
+ $("members").innerHTML=data.members.map(m=>`<li>${esc(m.name)} <button class="mini danger" onclick="removeMember('${esc(m.id)}')">মুছুন</button></li>`).join("");
+ $("expenseList").innerHTML=data.expenses.slice().reverse().map((x,i)=>`<li><span>${esc(x.title)} • ${esc(x.date)}<br><b>${money(x.amount)}</b></span><button class="mini danger" onclick="del('expenses',${data.expenses.length-1-i})">মুছুন</button></li>`).join("");
+ $("paymentList").innerHTML=data.payments.slice().reverse().map((x,i)=>`<li><span>${esc(data.members.find(m=>String(m.id)===String(x.id))?.name||"সদস্য")} • ${esc(x.date)}<br><b>${money(x.amount)}</b></span><button class="mini danger" onclick="del('payments',${data.payments.length-1-i})">মুছুন</button></li>`).join("");
+ $("summary").innerHTML=data.members.length?`<table><thead><tr><th>সদস্য</th><th>Meal</th><th>খরচ</th><th>জমা</th><th>ব্যালেন্স</th></tr></thead><tbody>${data.members.map(m=>{let meals=data.meals.filter(x=>String(x.id)===String(m.id)).reduce((s,x)=>s+Number(x.count||0),0),p=data.payments.filter(x=>String(x.id)===String(m.id)).reduce((s,x)=>s+Number(x.amount||0),0),due=meals*rate;return `<tr><td>${esc(m.name)}</td><td>${meals}</td><td>${money(due)}</td><td>${money(p)}</td><td><b>${money(p-due)}</b><br><span class="muted">${p>=due?"পাওনা":"বাকি"}</span></td></tr>`}).join("")}</tbody></table>`:"সদস্য যোগ করলে হিসাব এখানে দেখা যাবে।";
+}
+function removeMember(id){if(confirm("সদস্য ও তার Meal/জমার এন্ট্রি মুছবেন?")){data.members=data.members.filter(m=>String(m.id)!==String(id));data.meals=data.meals.filter(x=>String(x.id)!==String(id));data.payments=data.payments.filter(x=>String(x.id)!==String(id));save();}}
+function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function exportData(){let blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"}),a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="meal-manager-backup.json";a.click();URL.revokeObjectURL(a.href);}
+function clearData(){if(confirm("সব সদস্য ও হিসাব স্থায়ীভাবে মুছবেন?")){data={members:[],meals:[],expenses:[],payments:[]};save();}}
+function openMealPage(){
+  document.querySelectorAll('#appContent > .cards, #appContent > section.panel').forEach(el=>el.hidden=true);
+  $("mealEntryPage").hidden=false;
+  $("mealPageDate").value=today;
+  loadDateMeals();
+}
+function closeMealPage(){
+  $("mealEntryPage").hidden=true;
+  document.querySelector('#appContent > .cards').hidden=false;
+  document.querySelectorAll('#appContent > section.panel').forEach(el=>el.hidden=false);
+  applyRole();
+}
+function loadDateMeals(){
+  const d=$("mealPageDate").value||today;
+  $("dateMealList").innerHTML=data.members.map(m=>{
+    const cnt=data.meals.filter(x=>String(x.id)===String(m.id)&&x.date===d).reduce((s,x)=>s+Number(x.count||0),0);
+    return `<li><span>${esc(m.name)}</span><input type="number" min="0" step="0.5" class="m-inp" data-id="${esc(m.id)}" value="${cnt}" style="width:80px;text-align:center"></li>`;
+  }).join("");
+}
+function saveDateMeals(){
+  const d=$("mealPageDate").value;
+  if(!d)return alert("তারিখ দিন");
+  data.meals=data.meals.filter(x=>x.date!==d);
+  document.querySelectorAll(".m-inp").forEach(inp=>{
+    const cnt=Number(inp.value)||0;
+    if(cnt>0)data.meals.push({id:inp.getAttribute("data-id"),date:d,count:cnt});
+  });
+  save();
+  alert(d+" তারিখের মিল আপডেট হয়েছে!");
+}
+window.openMealPage=openMealPage;
+window.closeMealPage=closeMealPage;
+window.loadDateMeals=loadDateMeals;
+window.saveDateMeals=saveDateMeals;
+window.registerAccount=registerAccount;window.loginAccount=loginAccount;window.logoutAccount=()=>signOut(auth);window.addMember=addMember;window.addMeal=addMeal;window.addExpense=addExpense;window.addPayment=addPayment;window.del=del;window.removeMember=removeMember;window.exportData=exportData;window.clearData=clearData;
+render();
+function applyRole(){
+ const isAdmin=!!currentUser && currentUser.email===ADMIN_EMAIL;
+ $("authPanel").hidden=!!currentUser;
+ $("appContent").hidden=!currentUser;
+ document.querySelectorAll('#appContent section.panel').forEach((section,index)=>{
+   if(index<=3) section.hidden=!isAdmin;
+ });
+ const clearBtn=document.querySelector('button[onclick="clearData()"]');
+ if(clearBtn) clearBtn.hidden=!isAdmin;
+ $("syncStatus").textContent=isAdmin?"Login হয়েছে — Admin mode":"Login হয়েছে — Viewer mode";
+}
+async function registerAccount(){
+ const email=$("authEmail").value.trim(),password=$("authPassword").value;
+ if(!email||password.length<6){$("authMessage").textContent="সঠিক ইমেইল ও কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন।";return;}
+ try{await createUserWithEmailAndPassword(auth,email,password);$("authMessage").textContent="অ্যাকাউন্ট তৈরি হয়েছে।";}catch(e){$("authMessage").textContent="সমস্যা: "+e.message;}
+}
+async function loginAccount(){
+ const email=$("authEmail").value.trim(),password=$("authPassword").value;
+ try{await signInWithEmailAndPassword(auth,email,password);}catch(e){$("authMessage").textContent="Login হয়নি: "+e.message;}
+}
+window.registerAccount=registerAccount;window.loginAccount=loginAccount;window.logoutAccount=()=>signOut(auth);
+onAuthStateChanged(auth,user=>{
+ currentUser=user;ready=false;
+ if(!user){$("authPanel").hidden=false;$("appContent").hidden=true;$("syncStatus").textContent="Login করুন";return;}
+ applyRole();
+ onValue(dataRef,snapshot=>{data=normalize(snapshot.val());render();ready=true;$("syncStatus").textContent=(user.email===ADMIN_EMAIL?"Admin":"Viewer")+" • Firebase Sync ✓";},error=>{$("syncStatus").textContent="ডেটা পড়তে সমস্যা: "+error.message;});
+});
+</script>
+</body></html>
